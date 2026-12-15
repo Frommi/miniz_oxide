@@ -286,7 +286,12 @@ fn issue_210() {
     // 31751 bytes of incompressible noise.
     let mut s: u64 = 0x9E37_79B9_7F4A_7C15;
     let data: Vec<u8> = (0..31_751)
-        .map(|_| { s ^= s << 13; s ^= s >> 7; s ^= s << 17; (s >> 56) as u8 })
+        .map(|_| {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            (s >> 56) as u8
+        })
         .collect();
 
     let mut c = CompressorOxide::default();

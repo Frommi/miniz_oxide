@@ -12,6 +12,7 @@ documentation = "https://docs.rs/miniz_oxide"
 description = "DEFLATE compression and decompression library rewritten in Rust based on miniz"
 edition = "2021"
 exclude = ["benches/*", "tests/*"]
+rust-version = "1.60"
 
 [lib]
 name = "miniz_oxide"

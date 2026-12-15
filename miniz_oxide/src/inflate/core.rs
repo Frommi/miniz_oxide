@@ -344,21 +344,6 @@ impl DecompressorOxide {
         }
     }
 
-    // Get zlib header for tests
-    // Only for tests for now, may provide a proper function for this for later.
-    #[cfg(all(test, feature = "with-alloc"))]
-    pub(crate) const fn zlib_header(&self) -> (u32, u32) {
-        (self.z_header0, self.z_header1)
-    }
-
-    /*fn code_size_table(&mut self, table_num: u8) -> &mut [u8] {
-        match table_num {
-            0 => &mut self.code_size_literal,
-            1 => &mut self.code_size_dist,
-            _ => &mut self.code_size_huffman,
-        }
-    }*/
-
     /// Returns the current [`BlockBoundaryState`]. Should only be called when
     /// [`decompress()`] has returned [`TINFLStatus::BlockBoundary`];
     /// otherwise this will return `None`.
