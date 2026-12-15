@@ -1494,7 +1494,9 @@ pub(crate) struct ParamsOxide {
     pub saved_match_len: u32,
     pub saved_lit: u8,
 
-    pub flush: TDEFLFlush,
+    pub last_flush_type: TDEFLFlush,
+    // If a flush was previously completed or if there is pending data to flush.
+    pub flush_completed_by: TDEFLFlush,
     pub flush_ofs: u32,
     pub flush_remaining: u32,
     pub finished: bool,
@@ -1523,7 +1525,8 @@ impl ParamsOxide {
             saved_match_dist: 0,
             saved_match_len: 0,
             saved_lit: 0,
-            flush: TDEFLFlush::None,
+            last_flush_type: TDEFLFlush::None,
+            flush_completed_by: TDEFLFlush::None,
             flush_ofs: 0,
             flush_remaining: 0,
             finished: false,
@@ -1548,7 +1551,8 @@ impl ParamsOxide {
         self.saved_match_len = 0;
         self.saved_match_dist = 0;
         self.saved_lit = 0;
-        self.flush = TDEFLFlush::None;
+        self.last_flush_type = TDEFLFlush::None;
+        self.flush_completed_by = TDEFLFlush::None;
         self.flush_ofs = 0;
         self.flush_remaining = 0;
         self.finished = false;
@@ -1952,6 +1956,7 @@ fn compress_normal<const PREFIX: bool>(
     d: &mut CompressorOxide,
     callback: &mut CallbackOxide,
     token_limit: usize,
+    flush: TDEFLFlush,
 ) -> bool {
     let in_buf = match callback.in_buf {
         None => return true,
@@ -1965,7 +1970,7 @@ fn compress_normal<const PREFIX: bool>(
     let mut saved_match_dist = d.params.saved_match_dist;
     let mut saved_match_len = d.params.saved_match_len;
 
-    while src_pos < in_buf.len() || (d.params.flush != TDEFLFlush::None && lookahead_size != 0) {
+    while src_pos < in_buf.len() || (flush != TDEFLFlush::None && lookahead_size != 0) {
         if PREFIX
             && (d.lz.code_position >= token_limit || d.lz.code_position > LZ_CODE_BUF_SIZE - 8)
         {
@@ -2035,7 +2040,7 @@ fn compress_normal<const PREFIX: bool>(
         }
 
         d.dict.size = cmp::min(LZ_DICT_SIZE - lookahead_size, d.dict.size);
-        if d.params.flush == TDEFLFlush::None && lookahead_size < MAX_MATCH_LEN {
+        if flush == TDEFLFlush::None && lookahead_size < MAX_MATCH_LEN {
             break;
         }
 
@@ -2156,7 +2161,7 @@ fn compress_normal<const PREFIX: bool>(
 
 const COMP_FAST_LOOKAHEAD_SIZE: usize = 4096;
 
-fn compress_fast(d: &mut CompressorOxide, callback: &mut CallbackOxide) -> bool {
+fn compress_fast(d: &mut CompressorOxide, callback: &mut CallbackOxide, flush: TDEFLFlush) -> bool {
     let mut src_pos = d.params.src_pos;
     let mut lookahead_size = d.dict.lookahead_size;
     let mut lookahead_pos = d.dict.lookahead_pos;
@@ -2169,7 +2174,7 @@ fn compress_fast(d: &mut CompressorOxide, callback: &mut CallbackOxide) -> bool 
 
     debug_assert!(d.lz.code_position < LZ_CODE_BUF_SIZE - 2);
 
-    while src_pos < in_buf.len() || (d.params.flush != TDEFLFlush::None && lookahead_size > 0) {
+    while src_pos < in_buf.len() || (flush != TDEFLFlush::None && lookahead_size > 0) {
         let mut dst_pos = (lookahead_pos + lookahead_size) & LZ_DICT_SIZE_MASK;
         let mut num_bytes_to_process = cmp::min(
             in_buf.len() - src_pos,
@@ -2193,7 +2198,7 @@ fn compress_fast(d: &mut CompressorOxide, callback: &mut CallbackOxide) -> bool 
         }
 
         d.dict.size = cmp::min(LZ_DICT_SIZE - lookahead_size, d.dict.size);
-        if d.params.flush == TDEFLFlush::None && lookahead_size < COMP_FAST_LOOKAHEAD_SIZE {
+        if flush == TDEFLFlush::None && lookahead_size < COMP_FAST_LOOKAHEAD_SIZE {
             break;
         }
 
@@ -2385,10 +2390,12 @@ fn flush_output_buffer(c: &mut CallbackOxide, p: &mut ParamsOxide) -> (TDEFLStat
 ///
 /// Use [`TDEFLFlush::Finish`] on the final call to signal that the stream is finishing.
 ///
-/// Note that this function does not keep track of whether a flush marker has been output, so
-/// if called using [`TDEFLFlush::Sync`], the caller needs to ensure there is enough space in the
-/// output buffer if they want to avoid repeated flush markers.
-/// See #105 for details.
+/// When flushing, repeat the call with the same `flush` value and the remaining input until
+/// all input is consumed and the call leaves space in `out_buf` (or returns
+/// [`TDEFLStatus::Done`] when finishing).
+/// Use an output buffer larger than six bytes with [`TDEFLFlush::Sync`] or [`TDEFLFlush::Full`]
+/// to avoid repeatedly filling it with flush markers. A flush that exactly fills the output
+/// buffer can be followed by another marker on the next call. See #105 for details.
 ///
 /// # Returns
 /// Returns a tuple containing the current status of the compressor, the current position
@@ -2426,13 +2433,12 @@ pub fn compress_prefix(
         return (TDEFLStatus::BadParam, 0, 0);
     }
     d.reset();
-    d.params.flush = TDEFLFlush::Finish;
     let mut unused = [];
     let mut callback = CallbackOxide::new_callback_buf(input, &mut unused);
     let capacity = output.len().min(d.params.local_buf.b.len() - 16);
     let mut target = capacity * 9 / 8;
     loop {
-        compress_normal::<true>(d, &mut callback, target.max(1));
+        compress_normal::<true>(d, &mut callback, target.max(1), TDEFLFlush::Finish);
         let header = match prepare_header(d, capacity) {
             Ok(header) => header,
             Err(_) => return (TDEFLStatus::PutBufFailed, 0, 0),
@@ -2627,9 +2633,10 @@ fn compress_inner(
     d.params.src_pos = 0;
 
     let prev_ok = d.params.prev_return_status == TDEFLStatus::Okay;
-    let flush_finish_once = d.params.flush != TDEFLFlush::Finish || flush == TDEFLFlush::Finish;
+    let flush_finish_once =
+        d.params.last_flush_type != TDEFLFlush::Finish || flush == TDEFLFlush::Finish;
 
-    d.params.flush = flush;
+    d.params.last_flush_type = flush;
     if !prev_ok || !flush_finish_once {
         d.params.prev_return_status = TDEFLStatus::BadParam;
         return (d.params.prev_return_status, 0, 0);
@@ -2638,8 +2645,15 @@ fn compress_inner(
     if d.params.flush_remaining != 0 || d.params.finished {
         let res = flush_output_buffer(callback, &mut d.params);
         d.params.prev_return_status = res.0;
-        return res;
+        if d.params.flush_remaining != 0
+            || d.params.finished
+            || (d.params.flush_completed_by == flush && flush != TDEFLFlush::None)
+        {
+            return res;
+        }
     }
+
+    d.params.flush_completed_by = TDEFLFlush::None;
 
     let one_probe = d.params.flags & MAX_PROBES_MASK == 1;
     let greedy = d.params.flags & TDEFL_GREEDY_PARSING_FLAG != 0;
@@ -2648,16 +2662,16 @@ fn compress_inner(
     let raw = d.params.flags & TDEFL_FORCE_ALL_RAW_BLOCKS != 0;
 
     let compress_success = if raw {
-        compress_stored(d, callback)
+        compress_stored(d, callback, flush)
         // Don't use compress_fast with lower than def window_bits for now as it's not adapted to it.
     } else if one_probe
         && greedy
         && !filter_or_rle
         && d.params.window_bits_max == MZ_DEFAULT_WINDOW_BITS as u8
     {
-        compress_fast(d, callback)
+        compress_fast(d, callback, flush)
     } else {
-        compress_normal::<false>(d, callback, 0)
+        compress_normal::<false>(d, callback, 0, flush)
     };
 
     if !compress_success {
@@ -2674,11 +2688,10 @@ fn compress_inner(
         }
     }
 
-    let flush_none = d.params.flush == TDEFLFlush::None;
+    let flush_none = flush == TDEFLFlush::None;
     let in_left = callback.in_buf.map_or(0, |buf| buf.len()) - d.params.src_pos;
     let remaining = in_left != 0 || d.params.flush_remaining != 0;
     if !flush_none && d.dict.lookahead_size == 0 && !remaining {
-        let flush = d.params.flush;
         match flush_block(d, callback, flush) {
             Err(_) => {
                 d.params.prev_return_status = TDEFLStatus::PutBufFailed;
@@ -2696,8 +2709,9 @@ fn compress_inner(
                 )
             }
             _ => {
-                d.params.finished = d.params.flush == TDEFLFlush::Finish;
-                if d.params.flush == TDEFLFlush::Full {
+                d.params.finished = flush == TDEFLFlush::Finish;
+                d.params.flush_completed_by = flush;
+                if flush == TDEFLFlush::Full {
                     d.dict.b.hash.fill(0);
                     d.dict.b.next.fill(0);
                     d.dict.size = 0;

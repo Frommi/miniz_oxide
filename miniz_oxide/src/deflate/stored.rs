@@ -42,7 +42,11 @@ fn flush_stored_block(
 }
 
 /// Compression function for stored blocks, split out from the main compression function.
-pub(crate) fn compress_stored(d: &mut CompressorOxide, callback: &mut CallbackOxide) -> bool {
+pub(crate) fn compress_stored(
+    d: &mut CompressorOxide,
+    callback: &mut CallbackOxide,
+    flush: TDEFLFlush,
+) -> bool {
     let in_buf = match callback.buf() {
         None => return true,
         Some(in_buf) => in_buf,
@@ -67,7 +71,7 @@ pub(crate) fn compress_stored(d: &mut CompressorOxide, callback: &mut CallbackOx
     let mut lookahead_pos = d.dict.lookahead_pos;
 
     // Retain enough lookahead to allow switching from stored to compressed mode.
-    let retain = if d.params.flush == TDEFLFlush::None {
+    let retain = if flush == TDEFLFlush::None {
         MAX_MATCH_LEN - 1
     } else {
         0

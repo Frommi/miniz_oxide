@@ -54,7 +54,7 @@ impl Default for HashBuffers {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub struct LocalBuf {
     pub b: [u8; OUT_BUF_SIZE],
 }

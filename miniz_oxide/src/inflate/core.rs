@@ -42,7 +42,7 @@ use serde::{Deserialize, Serialize};
 pub const TINFL_LZ_DICT_SIZE: usize = 32_768;
 
 /// A struct containing huffman code lengths and the huffman code tree used by the decompressor.
-#[cfg_attr(not(feature = "rustc-dep-of-std"), derive(Clone))]
+#[cfg_attr(not(feature = "rustc-dep-of-std"), derive(Clone, Copy))]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 struct HuffmanTable {
     /// Fast lookup table for shorter huffman codes.
@@ -219,7 +219,7 @@ enum HuffmanTableType {
 /// ([`TINFL_FLAG_PARSE_ZLIB_HEADER`], [`TINFL_FLAG_COMPUTE_ADLER32`]).
 /// When deserializing, you can reconstruct `bit_buf` from the previous byte in the input file
 /// (if you still have access to it), so `num_bits` is the only field that is always required.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 #[cfg(feature = "block-boundary")]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct BlockBoundaryState {
@@ -256,7 +256,7 @@ impl Default for BlockBoundaryState {
 
 /// Main decompression struct.
 ///
-#[cfg_attr(not(feature = "rustc-dep-of-std"), derive(Clone))]
+#[cfg_attr(not(feature = "rustc-dep-of-std"), derive(Clone, Copy))]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct DecompressorOxide {
     /// Current state of the decompressor.
@@ -1095,11 +1095,7 @@ fn transfer(
     // special case that comes up surprisingly often. in the case that `source_pos`
     // is 1 less than `out_pos`, we can say that the entire range will be the same
     // value and optimize this to be a simple `memset`
-    let source_diff = if source_pos > out_pos {
-        source_pos - out_pos
-    } else {
-        out_pos - source_pos
-    };
+    let source_diff = source_pos.abs_diff(out_pos);
 
     // The last 3 bytes can wrap as those are dealt with separately at the end.
     // Use wrapping_sub rather than saturating for performance reasons here as
